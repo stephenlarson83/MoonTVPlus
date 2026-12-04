@@ -2,8 +2,6 @@ name: Diagnose 1101
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -29,17 +27,35 @@ jobs:
       - name: Tail worker while probing
         run: |
           (wrangler tail moontv-plus --format=pretty --sampling-rate=0.999 > tail.log 2>&1 &)
-          sleep 30
-          curl -s -o root.html -w "root: %{http_code}\n" https://moontv-plus.arthurarel2.workers.dev/ || true
-          curl -s -o favicon.out -w "favicon: %{http_code}\n" https://moontv-plus.arthurarel2.workers.dev/favicon.ico || true
           sleep 45
-          {
-            echo "## wrangler tail output"
-            echo '```'
-            cat tail.log
-            echo '```'
-            echo "## root response body (first 1500 chars)"
-            echo '```'
-            head -c 1500 root.html || true
-            echo '```'
-          } >> $GITHUB_STEP_SUMMARY
+          echo "--- probing root ---"
+          curl -s -o root.html -w "root: %{http_code}\n" https://moontv-plus.arthurarel2.workers.dev/ || true
+          head -c 600 root.html || true
+          echo
+          echo "--- probing warning ---"
+          curl -s -o warn.html -w "warning: %{http_code}\n" https://moontv-plus.arthurarel2.workers.dev/warning || true
+          head -c 600 warn.html || true
+          echo
+          sleep 45
+          echo "===== TAIL LOG START ====="
+          cat tail.log
+          echo "===== TAIL LOG END ====="
+
+      - name: Inspect deployed script
+        run: |
+          echo "--- script content endpoint ---"
+          code=$(curl -s -o script.bin -w "%{http_code}" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/moontv-plus/content")
+          echo "http_code=$code"
+          ls -l script.bin || true
+          head -c 120 script.bin | tr -c '[:print:]\n' '.' || true
+          echo
+          echo "--- DurableObject subclasses in deployed bundle ---"
+          grep -o -E "class [A-Za-z_$]{1,40} extends DurableObject" script.bin | sort -u | head -20 || true
+          echo "--- WatchRoomHub occurrences ---"
+          grep -c "WatchRoomHub" script.bin || true
+          echo "--- deployments ---"
+          wrangler deployments list || true
+          echo "--- versions ---"
+          wrangler versions list || true
