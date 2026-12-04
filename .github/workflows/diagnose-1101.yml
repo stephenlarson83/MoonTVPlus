@@ -1,0 +1,85 @@
+name: Diagnose 1101
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    name: Diagnose Worker 1101
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Set environment variables
+        run: |
+          echo "BUILD_TARGET=cloudflare" >> $GITHUB_ENV
+          echo "NODE_ENV=production" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_STORAGE_TYPE=d1" >> $GITHUB_ENV
+          echo "USERNAME=admin" >> $GITHUB_ENV
+
+      - name: Configure D1 Database in wrangler.toml
+        run: |
+          sed -i 's/REPLACE_WITH_YOUR_D1_DATABASE_ID/a98a13f5-43eb-43fd-a274-2a95b3e6d1fe/g' wrangler.toml
+
+      - name: Build for Cloudflare
+        run: pnpm run build:cloudflare
+
+      - name: Install Wrangler
+        run: pnpm add -g wrangler@4.60.0
+
+      - name: Inspect build output
+        run: |
+          echo "=== .open-next ==="
+          ls -la .open-next/ || true
+          echo "=== .open-next/assets ==="
+          ls -la .open-next/assets/ 2>/dev/null | head -30 || echo "ASSETS DIR MISSING"
+          echo "=== asset file count ==="
+          find .open-next/assets -type f 2>/dev/null | wc -l
+          echo "=== wrangler.toml ==="
+          cat wrangler.toml
+
+      - name: Inspect deployed version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "=== versions ==="
+          wrangler versions list || true
+          echo "=== deployments ==="
+          wrangler deployments list || true
+          echo "=== service ==="
+          curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/services/moontv-plus/environments/production" | head -c 4000
+          echo
+          echo "=== version settings ==="
+          curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/services/moontv-plus/environments/production/scripts" | head -c 2000
+          echo
+
+      - name: Tail worker while probing
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          (wrangler tail moontv-plus --format=pretty --sampling-rate=1 > tail.log 2>&1 &)
+          sleep 25
+          curl -s -o /dev/null -w "root: %{http_code}\n" https://moontv-plus.arthurarel2.workers.dev/ || true
+          curl -s -o /dev/null -w "favicon: %{http_code}\n" https://moontv-plus.arthurarel2.workers.dev/favicon.ico || true
+          sleep 40
+          echo "=== tail.log ==="
+          cat tail.log
