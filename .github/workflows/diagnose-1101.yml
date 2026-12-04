@@ -2,6 +2,8 @@ name: Diagnose 1101
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
